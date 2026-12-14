@@ -1,0 +1,8 @@
+# Hailo Bridge v6 runtime dependencies
+# Versions verified during Stage 1D regression testing
+
+fastapi==0.168.0
+httpx==0.29.0
+uvicorn==0.56.0
+anyio==4.16.0
+starlette==1.10.0
