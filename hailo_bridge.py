@@ -154,6 +154,8 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import httpx
+from backends.base import InferenceBackend
+from backends.ollama import OllamaBackend
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
@@ -384,6 +386,7 @@ SWEEP_INTERVAL_SECONDS = 300
 
 TIMEOUT = httpx.Timeout(300.0, connect=10.0)
 gate = asyncio.Lock()
+backend: InferenceBackend = OllamaBackend(UPSTREAM, TIMEOUT, gate)
 
 # Empty by default (v5.1 shipped a PostgreSQL example here that leaked into every chat).
 DEFAULT_BLUEPRINT = os.environ.get("BRIDGE_BLUEPRINT", "")
@@ -661,49 +664,11 @@ def fit_window(system_message: dict, turns: list):
 
 
 async def forward(method: str, path: str, content: bytes | None, headers: dict, locked: bool):
-    client = httpx.AsyncClient(timeout=TIMEOUT)
-    if locked:
-        await gate.acquire()
-    try:
-        req = client.build_request(method, f"{UPSTREAM}/{path}", content=content, headers=headers)
-        upstream = await client.send(req, stream=True)
-    except Exception as exc:
-        if locked:
-            gate.release()
-        await client.aclose()
-        logging.error("Upstream error: %s", exc)
-        return JSONResponse({"error": f"hailo-ollama unreachable: {exc}"}, status_code=502)
-
-    async def body():
-        try:
-            async for chunk in upstream.aiter_raw():
-                yield chunk
-        finally:
-            await upstream.aclose()
-            await client.aclose()
-            if locked:
-                gate.release()
-
-    return StreamingResponse(
-        body(),
-        status_code=upstream.status_code,
-        media_type=upstream.headers.get("content-type"),
-    )
+    return await backend.forward(method, path, content, headers, locked)
 
 
 async def _upstream_chat(payload: dict):
-    """Internal NPU call for consolidation. Serialized by the same gate as user requests."""
-    async with gate:
-        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-            r = await client.post(f"{UPSTREAM}/api/chat", json=payload,
-                                  headers={"accept-encoding": "identity"})
-    if r.status_code != 200:
-        logging.error("consolidation upstream error %d: %s", r.status_code, r.text[:200])
-        return None
-    try:
-        return r.json()
-    except Exception:
-        return None
+    return await backend.chat(payload)
 
 
 # ---------- v5.2 verbatim archive + recall ----------
