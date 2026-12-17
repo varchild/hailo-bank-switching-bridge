@@ -2013,6 +2013,11 @@ async def chat(request: Request):
     except Exception:
         return JSONResponse({"error": "invalid JSON"}, status_code=400)
 
+    return await _route_chat(request, payload)
+
+
+async def _route_chat(request: Request, payload: dict):
+    from vce_limits import ResourceError
     from vce_core import VCEError
     from vce_router import (
         plain_message,
@@ -2080,7 +2085,11 @@ async def chat(request: Request):
             discard(_db(), chat_id)
 
     # --- user session commands: intercepted before anything else, no NPU call ---
-    last_user = next((m for m in reversed(turns) if m.get("role") == "user"), None)
+    last_user = (
+        turns[-1]
+        if turns and turns[-1].get("role") == "user"
+        else None
+    )
     cmd_text = str((last_user or {}).get("content") or "").strip()
     save_m = SAVE_RE.match(cmd_text)
     forget_m = FORGET_RE.match(cmd_text)
@@ -2482,6 +2491,41 @@ async def chat(request: Request):
         if est_pending >= CONSOLIDATE_MIN_TOKENS and chat_id not in _inflight:
             _spawn(_consolidate(chat_id, payload.get("model", "")))
     return resp
+
+
+
+@app.post("/v1/chat/completions")
+async def openai_chat(request: Request):
+    from vce_limits import (
+        read_chat_payload,
+        ResourceError,
+    )
+
+    from vce_openai import (
+        ProtocolError,
+        request_to_ollama,
+        response_to_openai,
+        error,
+    )
+
+    try:
+        original = await read_chat_payload(request)
+        payload = request_to_ollama(original)
+
+    except ResourceError as exc:
+        return error(exc, exc.status)
+
+    except ProtocolError as exc:
+        return error(exc, 400)
+
+    except Exception:
+        return error("Invalid request JSON", 400)
+
+    response = await _route_chat(request, payload)
+
+    return await response_to_openai(
+        response, original
+    )
 
 
 @app.api_route("/{path:path}", methods=["GET", "POST", "DELETE", "HEAD"])
