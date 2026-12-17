@@ -1987,6 +1987,18 @@ async def chat(request: Request):
     except Exception:
         return JSONResponse({"error": "invalid JSON"}, status_code=400)
 
+    # Opt-in document processing, before any native history clipping.
+    # VCE uses the existing serialized backend via _upstream_chat.
+    from vce_bridge import maybe_handle
+    vce_response = await maybe_handle(
+        request, payload, _upstream_chat,
+        physical_window=HEF_CONTEXT_TOKENS,
+        force_options=FORCE_OPTIONS,
+        output_margin=OUTPUT_MARGIN_TOKENS,
+    )
+    if vce_response is not None:
+        return vce_response
+
     # Per-chat dynamic memory REQUIRES ENABLE_FORWARD_USER_INFO_HEADERS=True.
     chat_id = _safe_chat_id(request.headers.get("x-openwebui-chat-id"))
     if not MEMORY_ENABLED:
