@@ -107,3 +107,16 @@ Feedback, bug reports, and PRs are welcome—especially around:
 * Edge cases in two-pass prompt fitting, FTS5 query/stemming behavior, and streaming responses from `hailo-ollama`.
 * Multi-turn tool/function behavior or Open WebUI prompt injections on small `1B–4B` quantized models.
 * RAM governor tuning across different Raspberry Pi and edge SBC memory footprints.
+
+## Third-Party Model Resources
+
+Built with Llama
+
+Hailo Bridge includes tokenizer and configuration resources
+from Qwen, DeepSeek, Google Gemma and Meta Llama models.
+
+These resources retain their respective licenses and are
+not relicensed under the Bridge's MIT license.
+
+See [Third-Party Licenses](THIRD_PARTY_LICENSES.md)
+for attribution, provenance and licensing information.
