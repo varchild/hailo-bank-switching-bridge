@@ -47,6 +47,8 @@ async def run(
     max_calls=None,
     timeout=None,
     options=None,
+    emit=None,
+    final_stream=None,
 ):
 
     b = budget or Budget()
@@ -144,7 +146,7 @@ async def run(
 
     calls = 0
 
-    async def call(msgs, limit):
+    async def call(msgs, limit, final=False):
 
         nonlocal calls
 
@@ -164,7 +166,7 @@ async def run(
         # AutoBackend already owns the inference gate.
         # Never acquire that lock here.
 
-        data = await backend_chat({
+        payload = {
             "model": model,
             "messages": msgs,
             "stream": False,
@@ -172,7 +174,12 @@ async def run(
                 options or {},
                 num_predict=limit,
             ),
-        })
+        }
+
+        if final and final_stream is not None:
+            data = await final_stream(payload)
+        else:
+            data = await backend_chat(payload)
 
         guard.check()
 
@@ -314,6 +321,11 @@ async def run(
                     "Intermediate output limit exceeded"
                 )
 
+            if mode == "map" and emit is not None:
+                await emit(
+                    ("\\n\\n" if notes else "") + text
+                )
+
             notes.append(text)
 
         def merge_prompt(group):
@@ -372,10 +384,22 @@ async def run(
                     for g in groups
                 ]
 
+            if (
+                mode == "retrieve"
+                and emit is not None
+            ):
+                await emit(
+                    f"Selective retrieval: "
+                    f"{len(selected)}/{total} "
+                    "source parts inspected; "
+                    "not exhaustive.\\n\\n"
+                )
+
             notes = [
                 await call(
                     final_prompt(notes),
                     b.reserve,
+                    final=True,
                 )
             ]
 

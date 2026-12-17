@@ -2016,6 +2016,19 @@ async def chat(request: Request):
     return await _route_chat(request, payload)
 
 
+async def _vce_stream_backend(payload):
+    return await forward(
+        "POST",
+        "api/chat",
+        json.dumps(payload).encode("utf-8"),
+        {
+            "content-type": "application/json",
+            "accept-encoding": "identity",
+        },
+        locked=True,
+    )
+
+
 async def _route_chat(request: Request, payload: dict):
     from vce_limits import ResourceError
     from vce_core import VCEError
@@ -2056,6 +2069,7 @@ async def _route_chat(request: Request, payload: dict):
         physical_window=HEF_CONTEXT_TOKENS,
         force_options=FORCE_OPTIONS,
         output_margin=OUTPUT_MARGIN_TOKENS,
+        backend_stream=_vce_stream_backend,
     )
     if vce_response is not None:
         return vce_response
@@ -2389,6 +2403,7 @@ async def _route_chat(request: Request, payload: dict):
             force_options=FORCE_OPTIONS,
             output_margin=OUTPUT_MARGIN_TOKENS,
             historical=historical,
+            backend_stream=_vce_stream_backend,
         )
 
     try:

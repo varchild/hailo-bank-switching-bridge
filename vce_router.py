@@ -478,6 +478,7 @@ async def automatic(
     force_options,
     output_margin,
     historical=False,
+    backend_stream=None,
 ):
     """Execute extended plain-text inference transparently."""
 
@@ -604,11 +605,25 @@ async def automatic(
             mode, profile, utf8(source),
         )
 
+        async def call_stream(call):
+            if payload.get("keep_alive") is not None:
+                call = dict(
+                    call,
+                    keep_alive=payload["keep_alive"],
+                )
+
+            return await backend_stream(call)
+
         return await _execute(
             request,
             call_backend,
             args,
             stream,
+            backend_stream=(
+                call_stream
+                if backend_stream is not None
+                else None
+            ),
         )
 
     except ResourceError as exc:

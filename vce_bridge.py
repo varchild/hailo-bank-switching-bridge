@@ -415,6 +415,7 @@ async def maybe_handle(
     physical_window=2048,
     force_options=None,
     output_margin=64,
+    backend_stream=None,
 ):
     """Return None for ordinary requests.
 
@@ -464,12 +465,20 @@ async def maybe_handle(
         )
 
     return await _execute(
-        request, backend_chat, args, stream
+        request,
+        backend_chat,
+        args,
+        stream,
+        backend_stream=backend_stream,
     )
 
 
 async def _execute(
-    request, backend_chat, args, stream
+    request,
+    backend_chat,
+    args,
+    stream,
+    backend_stream=None,
 ):
     """Shared VCE admission and cancellation handling."""
 
@@ -482,6 +491,23 @@ async def _execute(
             },
             status_code=429,
         )
+
+    if stream and backend_stream is not None:
+        from vce_stream import streaming_response
+
+        await _job.acquire()
+
+        try:
+            return streaming_response(
+                run,
+                backend_chat,
+                backend_stream,
+                args,
+                _job,
+            )
+        except BaseException:
+            _job.release()
+            raise
 
     async with _job:
 
