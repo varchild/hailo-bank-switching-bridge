@@ -1,3 +1,7 @@
+# hailo_bridge v7.0-dev
+# Automatic VCE and tool-aware context routing.
+# Native HEF capacity remains unchanged.
+
 # hailo_bridge v6.0
 # v6.0: Automatic Hailo-Ollama and native GenAI backend selection.
 # Preserves the v5.4.7 memory banking engine and adds cancellation-safe transport.
@@ -1990,7 +1994,32 @@ async def chat(request: Request):
     except Exception:
         return JSONResponse({"error": "invalid JSON"}, status_code=400)
 
-    # Opt-in document processing, before any native history clipping.
+    from vce_core import VCEError
+    from vce_router import (
+        plain_message,
+        structured_request,
+        context_cost,
+        native_suffix,
+        prepare_native,
+        oversized_history,
+        automatic,
+    )
+
+    incoming = payload.get("messages")
+
+    if (
+        not isinstance(incoming, list)
+        or not incoming
+        or any(not isinstance(m, dict) for m in incoming)
+    ):
+        return JSONResponse(
+            {"error": "Invalid messages array"},
+            status_code=400,
+        )
+
+    structured = structured_request(payload)
+
+    # Explicit VCE remains available for diagnostics.
     # VCE uses the existing serialized backend via _upstream_chat.
     from vce_bridge import maybe_handle
     vce_response = await maybe_handle(
@@ -2050,11 +2079,24 @@ async def chat(request: Request):
     base = "\n\n".join(str(m.get("content") or "") for m in system_msgs).strip() or (
         "You are an expert software engineering assistant."
     )
-    base = _cap_base(base, chat_id)
+    floor = min(
+        len(turns),
+        max(0, _floor.get(chat_id, 0)),
+    )
+
+    active = turns[floor:]
+
+    if not active:
+        return JSONResponse(
+            {"error": "No active conversation messages"},
+            status_code=400,
+        )
+
+    # Do not silently truncate system instructions.
     blueprint = BLUEPRINT_BY_CHAT.get(chat_id, DEFAULT_BLUEPRINT)
 
     banks = load_banks(chat_id)
-    scored = score_banks(banks, turns)
+    scored = score_banks(banks, active)
 
     # Budget is reserved for the worst case (rules + the "not loaded" line), whatever ends up injected.
     core = build_system(base, blueprint, banks, [], missed=banks)
@@ -2068,7 +2110,7 @@ async def chat(request: Request):
                              remaining - MIN_HISTORY_TOKENS))
     banks_used = 0
     selected = []
-    q_terms, q_kw, _ = _question_terms(turns)
+    q_terms, q_kw, _ = _question_terms(active)
     for score, b in scored:
         if score <= 0:
             break
@@ -2088,32 +2130,165 @@ async def chat(request: Request):
     loaded_names = {b.name for b in selected}
     missed = [b for score, b in scored if score > 0 and b.name not in loaded_names]
 
-    # Pass 1: fit the window without recall, archive whatever it evicts (including turns that
-    # fell out of the window on THIS request), then retrieve recall from the archive.
-    sys_plain = {"role": "system", "content": build_system(base, blueprint, banks, selected, missed=missed)}
-    kept, evicted, truncated = fit_window(sys_plain, turns)
-    _ingest_evicted(chat_id, evicted)
+    sys_plain = {
+        "role": "system",
+        "content": build_system(
+            base, blueprint, banks, selected,
+            missed=missed,
+        ),
+    }
 
-    system_message = sys_plain
+    complex_system = any(
+        not plain_message(m)
+        for m in system_msgs
+    )
+
+    systems = (
+        list(system_msgs)
+        if complex_system
+        else [sys_plain]
+    )
+
+    ratio = max(1, CHARS_PER_TOKEN)
+
+    limit = min(
+        MAX_PROMPT_TOKENS,
+        HEF_CONTEXT_TOKENS
+        - OUTPUT_MARGIN_TOKENS - 64,
+    )
+
+    if limit <= 0:
+        return JSONResponse(
+            {"error": "Invalid physical context budget"},
+            status_code=422,
+        )
+
+    first_start, first_fits = native_suffix(
+        systems, active, payload, limit, ratio
+    )
+
+    # Preserve original archive indices.
+    _ingest_evicted(
+        chat_id,
+        turns[:floor + first_start],
+    )
+
     n_recall = 0
-    if chat_id != "unknown":
-        recall_budget = min(ARCHIVE_RECALL_TOKENS, remaining - banks_used - MIN_HISTORY_TOKENS)
-        res = recall_from_index(chat_id, turns, recall_budget)
-        if res is None:   # index disabled/unavailable/failed: keyword scan over archive.jsonl
-            res = recall_from_archive(chat_id, turns, recall_budget)
-        recall, n_recall = res
-        if recall:
-            # Pass 2: the recall block takes window space; re-fit and archive any extra evictions.
-            system_message = {"role": "system",
-                              "content": build_system(base, blueprint, banks, selected, recall, missed)}
-            kept, evicted, truncated = fit_window(system_message, turns)
-            _ingest_evicted(chat_id, evicted)
 
-    if truncated:
-        logging.warning("chat=%s latest message tail-truncated to fit budget", chat_id)
+    if chat_id != "unknown" and not complex_system:
+        recall_budget = max(
+            0,
+            min(
+                ARCHIVE_RECALL_TOKENS,
+                remaining - banks_used
+                - MIN_HISTORY_TOKENS,
+            ),
+        )
 
-    payload["messages"] = [system_message] + kept
-    est_prompt = est_tokens(system_message) + sum(est_tokens(m) for m in kept)
+        if recall_budget:
+            res = recall_from_index(
+                chat_id, active, recall_budget
+            )
+
+            if res is None:
+                res = recall_from_archive(
+                    chat_id, active, recall_budget
+                )
+
+            recall, n_recall = res
+
+            if recall:
+                proposed = [{
+                    "role": "system",
+                    "content": build_system(
+                        base, blueprint, banks,
+                        selected, recall, missed,
+                    ),
+                }]
+
+                _, recall_fits = native_suffix(
+                    proposed, active,
+                    payload, limit, ratio,
+                )
+
+                # Optional recall must not force a
+                # previously fitting active exchange
+                # into extended-context processing.
+                if recall_fits or not first_fits:
+                    systems = proposed
+                else:
+                    n_recall = 0
+
+    start, fits = native_suffix(
+        systems, active, payload, limit, ratio
+    )
+
+    historical = (
+        fits
+        and not structured
+        and oversized_history(
+            systems,
+            active,
+            payload,
+            limit,
+            ratio,
+        )
+    )
+
+    if not structured and (not fits or historical):
+        return await automatic(
+            request,
+            payload,
+            systems,
+            active,
+            _upstream_chat,
+            physical_window=HEF_CONTEXT_TOKENS,
+            force_options=FORCE_OPTIONS,
+            output_margin=OUTPUT_MARGIN_TOKENS,
+            historical=historical,
+        )
+
+    try:
+        native, omitted, compacted = await prepare_native(
+            systems, active, payload, limit, ratio
+        )
+
+    except ResourceError as exc:
+        return JSONResponse(
+            {"error": str(exc)},
+            status_code=exc.status,
+        )
+
+    except (VCEError, UnicodeError) as exc:
+        return JSONResponse(
+            {"error": str(exc)},
+            status_code=422,
+        )
+
+    _ingest_evicted(
+        chat_id,
+        turns[:floor + omitted],
+    )
+
+    kept = native[len(systems):]
+
+    payload["messages"] = native
+
+    est_prompt = context_cost(
+        native, payload, ratio
+    )
+
+    if est_prompt > limit:
+        return JSONResponse(
+            {"error": "Physical context budget exceeded"},
+            status_code=422,
+        )
+
+    if omitted or compacted:
+        logging.info(
+            "chat=%s omitted_messages=%d tool_excerpts=%d",
+            chat_id, omitted, compacted,
+        )
 
     # Keep prompt + generation inside the HEF window (client value is only ever lowered).
     opts = payload.get("options")
@@ -2123,8 +2298,22 @@ async def chat(request: Request):
     req = opts.get("num_predict")
     if not isinstance(req, int) or req <= 0:
         req = 10 ** 6
-    room = max(64, HEF_CONTEXT_TOKENS - est_prompt - OUTPUT_MARGIN_TOKENS)
+    room = (
+        HEF_CONTEXT_TOKENS
+        - est_prompt
+        - OUTPUT_MARGIN_TOKENS
+    )
+
+    if room < 64:
+        return JSONResponse(
+            {"error": "Insufficient generation budget"},
+            status_code=422,
+        )
+
     opts["num_predict"] = min(req, room)
+
+    if "num_ctx" in opts:
+        opts["num_ctx"] = HEF_CONTEXT_TOKENS
     payload["options"] = opts
 
     if BRIDGE_DEBUG:
@@ -2146,6 +2335,9 @@ async def chat(request: Request):
         {"content-type": "application/json", "accept-encoding": "identity"},
         locked=True,
     )
+
+    resp.headers["X-Hailo-Context-Omitted"] = str(omitted)
+    resp.headers["X-Hailo-Tool-Excerpts"] = str(compacted)
 
     # Deferred consolidation into the RAM session bank (queue is filled by _ingest_evicted).
     if LEDGER_ENABLED and chat_id != "unknown" and not _mem_paused:

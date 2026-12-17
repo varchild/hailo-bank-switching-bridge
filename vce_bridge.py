@@ -49,6 +49,7 @@ _ALLOWED_OPTIONS = {
     "top_p",
     "top_k",
     "frequency_penalty",
+    "presence_penalty",
     "seed",
 }
 
@@ -244,6 +245,7 @@ def _parse(
                 "temperature": (0, 2),
                 "top_p": (0, 1),
                 "frequency_penalty": (-2, 2),
+                "presence_penalty": (-2, 2),
             }[k]
 
             if (
@@ -452,6 +454,16 @@ async def maybe_handle(
             {"error": str(exc)},
             status_code=400,
         )
+
+    return await _execute(
+        request, backend_chat, args, stream
+    )
+
+
+async def _execute(
+    request, backend_chat, args, stream
+):
+    """Shared VCE admission and cancellation handling."""
 
     if _job.locked():
 
