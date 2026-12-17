@@ -323,7 +323,7 @@ async def run(
 
             if mode == "map" and emit is not None:
                 await emit(
-                    ("\\n\\n" if notes else "") + text
+                    ("\n\n" if notes else "") + text
                 )
 
             notes.append(text)
@@ -392,7 +392,7 @@ async def run(
                     f"Selective retrieval: "
                     f"{len(selected)}/{total} "
                     "source parts inspected; "
-                    "not exhaustive.\\n\\n"
+                    "not exhaustive.\n\n"
                 )
 
             notes = [

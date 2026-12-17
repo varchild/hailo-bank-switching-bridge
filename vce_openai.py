@@ -582,7 +582,7 @@ async def response_to_openai(response, body):
                 if delta:
                     yield chunk(delta)
                 elif data.get("done") is not True:
-                    yield b": processing\\n\\n"
+                    yield b": processing\n\n"
 
                 if data.get("done") is True:
                     yield chunk(

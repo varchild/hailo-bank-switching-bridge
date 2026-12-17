@@ -263,7 +263,13 @@ def streaming_response(
                 )
 
             except TimeoutError:
-                guard.check()
+                try:
+                    guard.check()
+                except ResourceError as exc:
+                    yield encode_record({
+                        "error": str(exc),
+                    })
+                    return
 
                 heartbeat = message_record(model)
 

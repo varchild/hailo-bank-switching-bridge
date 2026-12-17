@@ -59,7 +59,7 @@ def serialize(value):
 
 
 def fallback_message(message, ratio=3):
-    divisor = max(1, min(2, ratio))
+    divisor = 1
 
     return (
         (utf8(serialize(message)) + divisor - 1)
@@ -68,14 +68,18 @@ def fallback_message(message, ratio=3):
 
 
 def fallback_prompt(messages, payload, ratio=3):
-    divisor = max(1, min(2, ratio))
+    divisor = 1
 
     extras = {
         k: v for k, v in payload.items()
         if k not in STANDARD_FIELDS and v
     }
 
-    total = 16 + sum(
+    template_overhead = (
+        192 if payload.get("tools") else 64
+    )
+
+    total = template_overhead + sum(
         fallback_message(m, ratio)
         for m in messages
     )
@@ -340,11 +344,10 @@ def vce_counter(model):
 
         # Retain conservative byte-based planning
         # when the native tokenizer is unavailable.
-        return sum(
-            utf8(m["content"])
-            + utf8(m["role"])
-            + 8
-            for m in messages
+        return fallback_prompt(
+            messages,
+            {"model": model},
+            ratio=1,
         )
 
     return count
