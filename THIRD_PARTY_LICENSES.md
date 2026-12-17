@@ -89,3 +89,38 @@ applicable redistribution conditions remain in effect.
 
 No endorsement by the original model publishers or Hailo
 is implied.
+
+## Hailo Technologies
+
+The tokenizer and configuration resources were extracted
+from compiled HEF models distributed through the Hailo
+Model Zoo GenAI.
+
+Hailo Model Zoo GenAI repository copyright:
+Copyright (c) 2019-2026 Hailo Technologies Ltd.
+All rights reserved.
+
+The Model Zoo GenAI repository is distributed under MIT.
+Its license and model-specific license references are
+included under licenses/hailo/.
+
+The original model publishers retain their respective
+rights in the underlying model resources.
+
+The inclusion of Hailo's repository license does not
+assert that independently licensed Hailo proprietary
+materials are covered by MIT.
+
+Hailo Bridge does not distribute Hailo firmware, the
+Dataflow Compiler, compiled HEF binaries, model weights,
+compiled control code or embedding tables.
+
+The separate licensing status of Hailo-authored additions
+to the extracted configuration resources has not been
+expressly confirmed by Hailo.
+
+Hailo licensing terms:
+https://hailo.ai/terms-and-conditions/terms-of-use/end-user-license-agreement/
+
+Hailo model licensing guidance:
+https://community.hailo.ai/t/license-hailo-zoo-models/18745
