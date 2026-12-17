@@ -268,6 +268,14 @@ def _parse(
             "Invalid context budget"
         ) from exc
 
+    from dataclasses import replace
+    from vce_tokenizer import vce_counter
+
+    budget = replace(
+        budget,
+        count_messages=vce_counter(model),
+    )
+
     return stream, dict(
         model=model,
         source=source,

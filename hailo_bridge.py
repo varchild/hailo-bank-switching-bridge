@@ -2036,6 +2036,11 @@ async def chat(request: Request):
             status_code=400,
         )
 
+    from vce_tokenizer import warm, count_prompt
+    from vce_limits import cpu
+
+    await cpu(warm, payload.get("model"))
+
     structured = structured_request(payload)
 
     # Explicit VCE remains available for diagnostics.
@@ -2403,7 +2408,7 @@ async def chat(request: Request):
 
     payload["messages"] = native
 
-    est_prompt = context_cost(
+    est_prompt, accounting_mode = count_prompt(
         native, payload, ratio
     )
 
@@ -2465,6 +2470,8 @@ async def chat(request: Request):
         locked=True,
     )
 
+    resp.headers["X-Hailo-Prompt-Estimate"] = str(est_prompt)
+    resp.headers["X-Hailo-Token-Accounting"] = accounting_mode
     resp.headers["X-Hailo-Context-Omitted"] = str(omitted)
     resp.headers["X-Hailo-Tool-Excerpts"] = str(compacted)
     resp.headers["X-Hailo-Evidence-Excerpts"] = str(n_evidence)

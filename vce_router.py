@@ -7,6 +7,10 @@ import re
 from fastapi.responses import JSONResponse
 
 from vce_core import VCEError, utf8
+from vce_tokenizer import (
+    count_prompt,
+    fallback_message,
+)
 from vce_limits import (
     DEFAULT,
     MAX_CONTEXT,
@@ -64,28 +68,13 @@ def encoded(value):
 
 
 def message_cost(message, ratio):
-    return (
-        (utf8(encoded(message)) + ratio - 1)
-        // ratio + 8
-    )
+    return fallback_message(message, ratio)
 
 
 def context_cost(messages, payload, ratio):
-    extra = {
-        k: v for k, v in payload.items()
-        if k not in STANDARD_FIELDS and v
-    }
-
-    overhead = (
-        (utf8(encoded(extra)) + ratio - 1)
-        // ratio + 16
-        if extra else 0
-    )
-
-    return overhead + sum(
-        message_cost(m, ratio)
-        for m in messages
-    )
+    return count_prompt(
+        messages, payload, ratio
+    )[0]
 
 
 def boundaries(turns):
@@ -104,32 +93,22 @@ def boundaries(turns):
 def native_suffix(
     systems, turns, payload, limit, ratio
 ):
-    """Find the newest complete exchanges that fit."""
-
     if not turns:
         return 0, False
 
-    room = limit - context_cost(
-        systems, payload, ratio
-    )
-
     starts = boundaries(turns)
-    ends = starts[1:] + [len(turns)]
-
     kept_start = len(turns)
 
-    for start, end in reversed(
-        list(zip(starts, ends))
-    ):
-        cost = sum(
-            message_cost(turns[i], ratio)
-            for i in range(start, end)
+    for start in reversed(starts):
+        cost = context_cost(
+            systems + turns[start:],
+            payload,
+            ratio,
         )
 
-        if cost > room:
+        if cost > limit:
             break
 
-        room -= cost
         kept_start = start
 
     if kept_start == len(turns):
