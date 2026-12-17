@@ -154,7 +154,7 @@ class Guard:
 
     def check(self):
 
-        if available() < STOP:
+        if available() < max(STOP, RESERVE):
 
             raise ResourceError(
                 "VCE stopped: host RAM below emergency floor"

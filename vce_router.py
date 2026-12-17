@@ -394,7 +394,16 @@ async def prepare_native(
     )
 
     if fits:
-        return systems + turns[start:], start, 0
+        selected = turns[start:]
+
+        if any(
+            m.get("role") == "tool"
+            or m.get("tool_calls")
+            for m in selected
+        ):
+            validate_tool_exchange(selected)
+
+        return systems + selected, start, 0
 
     active = turns[start:]
 
