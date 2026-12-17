@@ -1,0 +1,6 @@
+from typing import Protocol
+
+class InferenceBackend(Protocol):
+    async def forward(self, method: str, path: str, content: bytes | None, headers: dict, locked: bool): ...
+
+    async def chat(self, payload: dict): ...
