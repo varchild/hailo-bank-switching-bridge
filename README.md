@@ -1,3 +1,29 @@
+# Hailo Bridge v7.0.0
+
+## Version 7 highlights
+
+- Automatic Virtual Context Engine (VCE).
+- Default 64K virtual context capacity.
+- Extended profiles up to 1M estimated tokens.
+- Native HEF tokenizer and chat-template accounting.
+- Modular Ollama and GenAI inference backends.
+- OpenAI-compatible chat completions.
+- Tool-aware context management.
+- Incremental VCE streaming.
+- Unified RAM-backed evidence storage.
+- FTS5 retrieval and memory management.
+- Raspberry Pi host-memory protection.
+
+The physical HEF context remains 2048 tokens.
+Extended context uses retrieval and multi-pass inference.
+
+Version 7 is undergoing real-world production dogfooding.
+
+## Previous architecture documentation
+
+The following documentation describes the earlier
+Bridge architecture and is retained for reference.
+
 # hailo-bank-switching-bridge
 
 A FastAPI/Uvicorn proxy and memory/bank manager sitting between **Open WebUI** and **`hailo-ollama`** for small-context edge hardware (such as a Raspberry Pi 5 + Hailo AI HAT+ 2).
