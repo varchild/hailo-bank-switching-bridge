@@ -298,6 +298,7 @@ async def _process(
     try:
 
         while not task.done():
+            args["guard"].check()
 
             if await request.is_disconnected():
                 raise ConnectionAbortedError(
@@ -358,6 +359,10 @@ def _reply(model, result, stream):
         },
     }
 
+    obj["vce"].update({k: result[k] for k in (
+        "processed_parts", "mode",
+        "virtual_context_estimate", "source_bytes",
+    )})
     if not stream:
         return JSONResponse(obj)
 
@@ -439,6 +444,8 @@ async def maybe_handle(
             output_margin,
         )
 
+    except ResourceError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=exc.status)
     except (VCEError, UnicodeError) as exc:
 
         return JSONResponse(
@@ -483,6 +490,8 @@ async def maybe_handle(
                 status_code=504,
             )
 
+        except ResourceError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=exc.status)
         except VCEError as exc:
 
             return JSONResponse(
@@ -506,3 +515,109 @@ async def maybe_handle(
             result,
             stream,
         )
+
+
+# Stage 4 orchestration overrides the Stage 3 engine.
+# The original validation and API handling are retained.
+
+from vce_engine import run
+
+from vce_limits import (
+    DEFAULT,
+    MAX_CONTEXT,
+    PROFILES,
+    Guard,
+    ResourceError,
+)
+
+_parse_stage3 = _parse
+
+_PROFILE_COMMAND = re.compile(
+    r"^/vce[ \t]+(map|reduce|retrieve)[ \t]+"
+    r"(?:--ctx=([0-9]+[km])[ \t]+)?"
+    r"([^\r\n]+)\r?\n",
+    re.I,
+)
+
+
+def _parse(
+    payload,
+    physical_window,
+    force_options,
+    output_margin,
+):
+
+    original = payload["messages"][-1]["content"]
+
+    match = _PROFILE_COMMAND.match(original)
+
+    if (
+        not match
+        or match[3].lstrip().startswith("--ctx=")
+    ):
+
+        raise VCEError(
+            "Use /vce map|reduce|retrieve "
+            "[--ctx=64k] TASK, newline, source"
+        )
+
+    mode, label, task = match.groups()
+
+    mode = mode.lower()
+
+    profile = (
+        DEFAULT
+        if label is None
+        else PROFILES.get(label.lower())
+    )
+
+    if profile is None or profile > MAX_CONTEXT:
+
+        raise VCEError(
+            "Unsupported or disabled virtual profile"
+        )
+
+    source = original[match.end():]
+
+    if utf8(source) > profile * 4:
+
+        raise VCEError(
+            "Source exceeds virtual profile byte limit"
+        )
+
+    # Reuse the strict Stage 3 request validation.
+    # Only the explicit VCE command prefix is normalized.
+
+    ms = list(payload["messages"])
+
+    ms[-1] = dict(
+        ms[-1],
+        content=(
+            "/vce "
+            + ("map" if mode == "map" else "reduce")
+            + " "
+            + task
+            + "\n"
+            + source
+        ),
+    )
+
+    stream, args = _parse_stage3(
+        dict(payload, messages=ms),
+        physical_window,
+        force_options,
+        output_margin,
+    )
+
+    args.update(
+        mode=mode,
+        virtual_context=profile,
+        guard=Guard(
+            utf8(source)
+            + utf8(args["task"])
+            + utf8(args["system"])
+        ),
+    )
+
+    return stream, args
+

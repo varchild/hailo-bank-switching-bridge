@@ -1982,8 +1982,11 @@ async def session_delete(chat_id: str):
 
 @app.post("/api/chat")
 async def chat(request: Request):
+    from vce_limits import read_chat_payload, ResourceError
     try:
-        payload = await request.json()
+        payload = await read_chat_payload(request)
+    except ResourceError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=exc.status)
     except Exception:
         return JSONResponse({"error": "invalid JSON"}, status_code=400)
 

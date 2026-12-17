@@ -94,7 +94,7 @@ def plan(
     budget,
     *,
     max_parts=128,
-    max_bytes=262144,
+    max_bytes=262144, guard=None,
 ):
     # Adapted from Hailo Long-Context 0.4.0:
     # preserve every source character and prefer
@@ -111,7 +111,7 @@ def plan(
     if (
         not source
         or not task.strip()
-        or not 1 <= max_parts <= 128
+        or not 1 <= max_parts <= 8192
     ):
         raise VCEError(
             "Invalid source, task or part limit"
@@ -126,6 +126,8 @@ def plan(
     chunks, pos = [], 0
 
     while pos < len(source):
+        if guard is not None and len(chunks) % 32 == 0:
+            guard.check()
 
         if len(chunks) >= max_parts:
             raise VCEError(
